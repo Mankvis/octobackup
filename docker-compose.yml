@@ -1,0 +1,55 @@
+services:
+  octobackup:
+    # GHCR requires all-lowercase repository names (e.g. ghcr.io/<lowercase-owner>/octobackup:latest).
+    image: ghcr.io/${OCTOBACKUP_REPO:-mankvis/octobackup}:${OCTOBACKUP_TAG:-latest}
+    # Pull the published image with `docker compose pull`; use `docker compose up -d --build`
+    # inside a git checkout to build locally instead.
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      args:
+        VERSION: ${OCTOBACKUP_VERSION:-0.4.0}
+    container_name: octobackup
+    restart: unless-stopped
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # If the data/config directory uses a different UID/GID, uncomment and set them.
+    # user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      # Keep internal container port 8080 (http.bind_addr: "0.0.0.0:8080") aligned with HEALTHCHECK.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Writable so WebUI account, target, and task changes persist. For immutable GitOps, use:
+      # - ./config:/config:ro
+      - ./config:/config
+      - ./data:/data
+      # To enable custom rclone targets, mount a readable rclone.conf for UID 1000:
+      # - ./rclone.conf:/home/octo/.config/rclone/rclone.conf:ro
+      # To use a named volume, replace ./data:/data with octobackup_data:/data.
+    environment:
+      API_TOKEN: ${API_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
+      TZ: ${TZ:-Asia/Shanghai}
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      XDG_CACHE_HOME: /tmp/cache
+      # Optional server-side OAuth credentials. The names on the left are read by octobackup.
+      OCTOBACKUP_OAUTH_GDRIVE_CLIENT_ID: ${OCTOBACKUP_GDRIVE_CLIENT_ID:-}
+      OCTOBACKUP_OAUTH_GDRIVE_CLIENT_SECRET: ${OCTOBACKUP_GDRIVE_CLIENT_SECRET:-}
+      OCTOBACKUP_OAUTH_ONEDRIVE_CLIENT_ID: ${OCTOBACKUP_ONEDRIVE_CLIENT_ID:-}
+      OCTOBACKUP_OAUTH_ONEDRIVE_CLIENT_SECRET: ${OCTOBACKUP_ONEDRIVE_CLIENT_SECRET:-}
+      OCTOBACKUP_OAUTH_DROPBOX_CLIENT_ID: ${OCTOBACKUP_DROPBOX_CLIENT_ID:-}
+      OCTOBACKUP_OAUTH_DROPBOX_CLIENT_SECRET: ${OCTOBACKUP_DROPBOX_CLIENT_SECRET:-}
+    # For Docker Secrets, remove matching token environment entries above,
+    # mount the secrets here, and set GITHUB_TOKEN_FILE / GITEA_TOKEN_FILE / API_TOKEN_FILE.
+
+# volumes:
+#   octobackup_data:

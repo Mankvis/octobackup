@@ -1,0 +1,113 @@
+# yaml-language-server: $schema=./config.schema.json
+
+# accounts 保存可复用的平台凭据；sources 定义使用账号的备份任务。旧版 sources 内联平台字段仍受支持。
+accounts:
+  - id: "github-main"
+    name: "GitHub account"
+    type: "github"
+    token_env: "GITHUB_TOKEN"
+
+# 源平台支持 github、gitea、forgejo；目标支持 Git 镜像、云盘、S3、WebDAV 与 rclone。
+sources:
+  - id: "github-main"
+    name: "All repositories"
+    account_id: "github-main"
+    affiliation: "owner"           # owner | owner,collaborator | owner,organization_member
+    orgs: []                       # 组织仓库也会分页枚举；404 会熔断
+    include_forks: true
+    include_archived: true
+    exclude_orgs: []               # 忽略备份专用组织，避免循环推送
+    include: []                    # 按 Name 或 FullName 匹配 path.Match glob；空列表表示全部
+    exclude: []                    # 例如 ["scratch-*", "alice/drafts-*"]；排除优先
+    include_wikis: false
+    include_gists: false           # GitHub 账号资产；需要 Gist 读取权限
+    include_starred: false        # 导出到 account/{source_id}/starred.json
+    include_lfs: false            # 需要 git-lfs
+    targets: []                    # 例如 ["oss-rclone", "home-gitea"]
+
+  # Gitea / Forgejo 源示例：
+  # - id: "home-gitea-src"
+  #   type: "gitea"
+  #   base_url: "https://git.example.com"
+  #   token_env: "GITEA_TOKEN"
+  #   exclude_orgs: ["backup-github"]  # 防循环：排除专门存放 GitHub 镜像的组织
+  #   targets: ["oss-rclone"]
+
+backup:
+  data_dir: "/data"                # 仓库保存在 /data/repos/{host}/{owner}/，状态在 /data/backup_state.json
+  max_concurrency: 1               # 推荐 1（纯串行温和限流）；配置上限为 5
+  request_interval: "2s"           # 实际发起 Git 网络请求时的仓库间节流间隔（跳过仓库不空等）
+  repo_timeout: "15m"              # 单仓库最大执行时间
+  min_free_disk_mb: 1024           # 运行前磁盘最小剩余空间预检（MB）
+  skip_unchanged: true             # 推荐开启：日常仅拉取 pushed_at 有变化的仓库，配合 7 天全量协商兜底
+  force_refresh_every: "168h"      # 开启 skip_unchanged 时，超过 7 天强制执行一次真实 fetch
+  prune_refs: false                # 默认不删除上游已删除的分支/标签
+  orphan_repos: "keep"             # keep | archive（将上游已删除的仓库移入 archived/）
+  verify_on_full: true             # 全量运行 git fsck --no-dangling
+  repair_after_failures: 3         # 连续失败阈值；0 禁用自愈，仍可做完整性校验
+
+schedule:
+  enabled: true
+  cron: "0 3 * * *"                # 每天凌晨 3 点执行增量备份
+  run_on_startup: true             # 默认启动后立即执行一次，便于首次部署即刻验证全链路
+
+http:
+  enabled: true
+  bind_addr: "0.0.0.0:8080"        # 容器内监听 0.0.0.0；非容器本机运行可改为 127.0.0.1:8080
+  # API Bearer Token 通过环境变量 API_TOKEN / API_TOKEN_FILE 传入
+
+heartbeat:
+  # Dead-Man's Switch 心跳探活（v0.1 即支持，可对接 Uptime Kuma Push / Healthchecks.io）
+  url: ""                          # 备份成功时 GET
+  failure_url: ""                  # 备份失败或熔断时 GET
+
+log:
+  level: "info"                    # debug | info | warn | error
+  format: "text"                   # text | json
+
+# 多目标分发；启用下列示例时用相应条目替换 []。
+targets: []
+# - id: "oss-rclone"
+#   type: "rclone"                 # 仅同步该源路由下的裸仓库与 Wiki（repos/）；gists/account/metadata 建议通过宿主机数据卷独立备份
+#   mode: "copy"                   # copy（推荐默认）| sync（强制附带熔断与 backup_dir）
+#   remote: "myoss:bucket/octobackup"
+#   backup_dir: "myoss:bucket/octobackup_archive"  # sync 必填；同一 remote 下独立目录
+#   extra_flags: ["--transfers=4", "--checksum"]
+#   timeout: "15m"                 # 单目标超时；默认使用 backup.repo_timeout
+# - id: "home-gitea"
+#   type: "gitea"
+#   base_url: "https://git.example.com"
+#   token_env: "GITEA_TOKEN"
+#   target_owner: "backup-github"  # 命名空间隔离，防多平台互备循环
+#   visibility: "source"           # source（默认，保留源可见性）| private
+# - id: "github-mirror"
+#   type: "github"
+#   token_env: "GITHUB_TARGET_TOKEN"
+#   target_owner: "backup-org"     # 留空创建到认证账号
+#   visibility: "source"
+# - id: "drive-backup"
+#   type: "gdrive"                 # gdrive | onedrive | dropbox | aliyundrive
+#   remote_path: "/octobackup"
+#   mode: "copy"
+#   oauth_account: "backup@example.com"
+#   oauth_client_id: ""            # 可选；client secret 通过管理 API 或 OAuth 连接保存
+# - id: "s3-backup"
+#   type: "s3"
+#   bucket: "my-backup-bucket"
+#   endpoint: "https://s3.example.com" # 可选；省略时用 AWS
+#   region: "us-east-1"
+#   access_key: "ACCESS_KEY_ID"     # 非密钥标识；secret 通过 S3_SECRET_ACCESS_KEY
+#   token_env: "S3_SECRET_ACCESS_KEY"
+#   remote_path: "/octobackup"
+# - id: "nas-webdav"
+#   type: "webdav"
+#   base_url: "https://nas.example.com/dav/"
+#   username: "backup"
+#   token_env: "WEBDAV_PASSWORD"
+#   remote_path: "/octobackup"
+
+notifications:
+  webhook:
+    enabled: false
+    url: ""                       # HTTP(S) POST；5 秒超时，可接收运行状态和计数
+    on_failure_only: true

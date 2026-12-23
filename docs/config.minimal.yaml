@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=./config.schema.json
+#
+# WebUI-first starter configuration for octobackup v0.4.0.
+# Starts cleanly with only API_TOKEN set — then add Accounts, Storage Targets,
+# and Backup Tasks directly in the WebUI (http://127.0.0.1:8080).
+# For a full YAML reference with commented examples, see docs/config.example.yaml.
+
+accounts: []
+sources: []
+targets: []
+
+backup:
+  data_dir: "/data"
+  max_concurrency: 1
+  request_interval: "2s"
+  repo_timeout: "15m"
+  min_free_disk_mb: 1024
+  skip_unchanged: true
+  force_refresh_every: "168h"
+  prune_refs: false
+  orphan_repos: "archive"
+  verify_on_full: true
+  repair_after_failures: 3
+
+schedule:
+  enabled: true
+  cron: "0 3 * * *"
+  run_on_startup: false
+
+http:
+  enabled: true
+  bind_addr: "0.0.0.0:8080"
+
+heartbeat:
+  url: ""
+  failure_url: ""
+
+log:
+  level: "info"
+  format: "text"
+
+notifications:
+  webhook:
+    enabled: false
+    url: ""
+    on_failure_only: true

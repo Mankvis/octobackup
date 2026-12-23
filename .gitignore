@@ -1,0 +1,10 @@
+/data/
+/config/
+/config.yaml
+/.env
+/octobackup
+*.test
+coverage.out
+.DS_Store
+web/node_modules/
+web/dist/

@@ -1,0 +1,14 @@
+.git
+.DS_Store
+data/
+config/
+.github/
+README*.md
+CHANGELOG.md
+docs/
+.env*
+*.test
+coverage.out
+web/node_modules
+web/dist
+octobackup

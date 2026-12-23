@@ -1,0 +1,728 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "octobackup v0.4 configuration",
+  "type": "object",
+  "required": [
+    "sources"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "accounts": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "required": ["id", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "name": {"type": "string", "maxLength": 120},
+          "type": {"enum": ["github", "gitea", "forgejo"]},
+          "base_url": {"$ref": "#/$defs/baseURL"},
+          "token_env": {"type": "string", "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"}
+        },
+        "if": {"properties": {"type": {"const": "github"}}},
+        "then": {"not": {"required": ["base_url"]}},
+        "else": {"required": ["base_url"]}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "name": {"type": "string", "maxLength": 120},
+          "account_id": {"$ref": "#/$defs/id"},
+          "type": {
+            "enum": [
+              "github",
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "base_url": {
+            "$ref": "#/$defs/baseURL"
+          },
+          "token_env": {
+            "type": "string",
+            "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "affiliation": {
+            "type": "string",
+            "pattern": "^(owner|collaborator|organization_member)( *, *(owner|collaborator|organization_member))*$",
+            "default": "owner"
+          },
+          "orgs": {
+            "$ref": "#/$defs/orgs"
+          },
+          "exclude_orgs": {
+            "$ref": "#/$defs/orgs"
+          },
+          "include": {
+            "$ref": "#/$defs/globs"
+          },
+          "exclude": {
+            "$ref": "#/$defs/globs"
+          },
+          "include_wikis": {
+            "type": "boolean",
+            "default": false
+          },
+          "include_gists": {
+            "type": "boolean",
+            "default": false
+          },
+          "include_starred": {
+            "type": "boolean",
+            "default": false
+          },
+          "include_lfs": {
+            "type": "boolean",
+            "default": false
+          },
+          "include_forks": {
+            "type": "boolean",
+            "default": true
+          },
+          "include_archived": {
+            "type": "boolean",
+            "default": true
+          },
+          "targets": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "default": []
+          }
+        },
+        "if": {
+          "properties": {
+            "type": {
+              "const": "github"
+            }
+          }
+        },
+        "then": {
+          "not": {
+            "required": [
+              "base_url"
+            ]
+          }
+        },
+        "else": {
+          "required": [
+            "base_url"
+          ],
+          "not": {
+            "required": [
+              "affiliation"
+            ]
+          },
+          "properties": {
+            "include_gists": {
+              "const": false
+            },
+            "include_starred": {
+              "const": false
+            }
+          }
+        }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data_dir": {
+          "type": "string",
+          "minLength": 1,
+          "default": "/data"
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "default": 1
+        },
+        "request_interval": {
+          "$ref": "#/$defs/duration",
+          "default": "2s"
+        },
+        "repo_timeout": {
+          "$ref": "#/$defs/duration",
+          "default": "15m"
+        },
+        "min_free_disk_mb": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1024
+        },
+        "skip_unchanged": {
+          "type": "boolean",
+          "default": true
+        },
+        "force_refresh_every": {
+          "$ref": "#/$defs/duration",
+          "default": "168h"
+        },
+        "prune_refs": {
+          "type": "boolean",
+          "default": false
+        },
+        "orphan_repos": {
+          "enum": [
+            "keep",
+            "archive"
+          ],
+          "default": "keep"
+        },
+        "verify_on_full": {
+          "type": "boolean",
+          "default": true
+        },
+        "repair_after_failures": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "cron": {
+          "type": "string",
+          "description": "Standard five-field cron expression",
+          "default": "0 3 * * *"
+        },
+        "run_on_startup": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "bind_addr": {
+          "type": "string",
+          "minLength": 1,
+          "default": "0.0.0.0:8080"
+        }
+      }
+    },
+    "heartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "$ref": "#/$defs/httpURL"
+        },
+        "failure_url": {
+          "$ref": "#/$defs/httpURL"
+        }
+      }
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ],
+          "default": "info"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "default": "text"
+        }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/rcloneTarget"
+          },
+          {
+            "$ref": "#/$defs/gitTarget"
+          },
+          {
+            "$ref": "#/$defs/cloudTarget"
+          },
+          {
+            "$ref": "#/$defs/s3Target"
+          },
+          {
+            "$ref": "#/$defs/webdavTarget"
+          }
+        ]
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "webhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "url": {
+              "$ref": "#/$defs/httpURL"
+            },
+            "on_failure_only": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "if": {
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+    },
+    "segment": {
+      "type": "string",
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "orgs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segment"
+      },
+      "default": []
+    },
+    "globs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": []
+    },
+    "baseURL": {
+      "type": "string",
+      "pattern": "^https?://[^@#?]+$"
+    },
+    "rcloneTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "remote"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "rclone"
+        },
+        "mode": {
+          "enum": [
+            "copy",
+            "sync"
+          ],
+          "default": "copy"
+        },
+        "remote": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_. -]*:"
+        },
+        "backup_dir": {
+          "type": "string"
+        },
+        "extra_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "sync"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "backup_dir"
+        ],
+        "properties": {
+          "backup_dir": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "gitTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "enum": [
+            "github",
+            "gitea",
+            "forgejo",
+            "gitlab"
+          ]
+        },
+        "base_url": {
+          "$ref": "#/$defs/baseURL"
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "target_owner": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$"
+        },
+        "visibility": {
+          "enum": [
+            "source",
+            "private"
+          ],
+          "default": "source"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^(0|\\+?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|\u00b5s|\u03bcs|ms|s|m|h))+)$"
+    },
+    "httpURL": {
+      "type": "string",
+      "pattern": "^(|https?://[^@#]+)$",
+      "default": ""
+    },
+    "cloudTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "copy",
+            "sync"
+          ],
+          "default": "copy"
+        },
+        "remote_path": {
+          "type": "string",
+          "pattern": "^[^:@\\\\?#]*$"
+        },
+        "backup_dir": {
+          "type": "string"
+        },
+        "extra_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "oauth_account": {
+          "type": "string"
+        },
+        "oauth_client_id": {
+          "type": "string"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "type": {
+          "enum": [
+            "gdrive",
+            "onedrive",
+            "dropbox",
+            "aliyundrive"
+          ]
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "sync"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "backup_dir"
+        ],
+        "properties": {
+          "backup_dir": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "s3Target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "bucket"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "copy",
+            "sync"
+          ],
+          "default": "copy"
+        },
+        "remote_path": {
+          "type": "string",
+          "pattern": "^[^:@\\\\?#]*$"
+        },
+        "backup_dir": {
+          "type": "string"
+        },
+        "extra_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "oauth_account": {
+          "type": "string"
+        },
+        "oauth_client_id": {
+          "type": "string"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "type": {
+          "const": "s3"
+        },
+        "bucket": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/baseURL"
+        },
+        "region": {
+          "type": "string"
+        },
+        "access_key": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "sync"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "backup_dir"
+        ],
+        "properties": {
+          "backup_dir": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "webdavTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "base_url",
+        "username"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "copy",
+            "sync"
+          ],
+          "default": "copy"
+        },
+        "remote_path": {
+          "type": "string",
+          "pattern": "^[^:@\\\\?#]*$"
+        },
+        "backup_dir": {
+          "type": "string"
+        },
+        "extra_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "token_env": {
+          "type": "string",
+          "pattern": "^(?!.*_FILE$)[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "oauth_account": {
+          "type": "string"
+        },
+        "oauth_client_id": {
+          "type": "string"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "type": {
+          "const": "webdav"
+        },
+        "base_url": {
+          "$ref": "#/$defs/baseURL"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "sync"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "backup_dir"
+        ],
+        "properties": {
+          "backup_dir": {
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
