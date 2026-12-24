@@ -135,6 +135,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				NextRun: mgr.NextRun,
 			},
 			Runner:           mgr,
+			RepoDeleter:      mgr,
 			ConfigController: mgr,
 			Logs:             logBuffer,
 			WebUI:            uiFS,

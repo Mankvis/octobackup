@@ -151,7 +151,7 @@ export default function Login() {
         <div className="relative z-10 flex items-center gap-3">
           <BrandLogo className="h-11 w-11 rounded-xl shadow-lg shadow-emerald-950/40" />
           <div className="flex items-center gap-2.5">
-            <span className="text-lg font-bold tracking-tight text-white">octobackup</span>
+            <span className="text-lg font-bold tracking-tight text-white">OctoBackup</span>
             {meta?.version && (
               <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-[11px] text-slate-300">
                 v{meta.version}
@@ -215,9 +215,9 @@ export default function Login() {
         <div className="w-full max-w-[400px] space-y-7">
           {/* Mobile / Tablet Brand Header */}
           <div className="flex flex-col items-center text-center lg:hidden space-y-3">
-            <BrandLogo className="h-14 w-14 rounded-2xl shadow-md" label="octobackup" />
+            <BrandLogo className="h-14 w-14 rounded-2xl shadow-md" label="OctoBackup" />
             <div className="flex items-center gap-2">
-              <span className="text-xl font-bold tracking-tight">octobackup</span>
+              <span className="text-xl font-bold tracking-tight">OctoBackup</span>
               {meta?.version && (
                 <Badge variant="secondary" className="text-[11px] font-mono">
                   v{meta.version}
@@ -242,7 +242,7 @@ export default function Login() {
                   <Badge variant="outline" className="mb-1 text-xs">
                     {t.topbar.noAuth}
                   </Badge>
-                  <h2 className="text-xl font-bold tracking-tight">octobackup</h2>
+                  <h2 className="text-xl font-bold tracking-tight">OctoBackup</h2>
                   <p className="text-sm text-muted-foreground leading-relaxed">
                     {t.login.noTokenMode}
                   </p>

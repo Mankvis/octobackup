@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -370,6 +371,137 @@ func TestStatusV1AggregatesAccountTasks(t *testing.T) {
 	}
 	if len(body.Accounts) != 1 || body.Accounts[0].ID != "shared" || body.Accounts[0].RepoCount != 2 || body.Accounts[0].Failed != 1 || body.Accounts[0].Username != "alice" {
 		t.Fatalf("account aggregate: %+v", body.Accounts)
+	}
+}
+
+type stubRepoDeleter struct {
+	result DeleteReposResult
+	err    error
+	keys   []string
+	files  bool
+}
+
+func (d *stubRepoDeleter) DeleteRepos(_ context.Context, keys []string, deleteFiles bool) (DeleteReposResult, error) {
+	d.keys = append([]string(nil), keys...)
+	d.files = deleteFiles
+	return d.result, d.err
+}
+
+func TestDeleteReposAuthValidationAndConflict(t *testing.T) {
+	cfg := config.Config{Backup: config.Backup{DataDir: t.TempDir()}, HTTP: config.HTTP{BindAddr: "127.0.0.1:8080", Token: "api"}}
+	deleter := &stubRepoDeleter{result: DeleteReposResult{Deleted: 2, DeletedFiles: 1, KeptSharedFiles: 1}}
+	server := NewWithOptions(context.Background(), Options{HTTP: cfg.HTTP, Runner: statusRunner{store: state.NewJSONStore(cfg.Backup.DataDir)}, RepoDeleter: deleter})
+	request := func(body string, auth bool, csrf bool) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/repos/delete", strings.NewReader(body))
+		if auth {
+			req.Header.Set("Authorization", "Bearer api")
+		}
+		if csrf {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "invalid-session"})
+			req.Header.Set(csrfHeaderName, csrfHeaderValue)
+		}
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, req)
+		return w
+	}
+	if got := request(`{"keys":["a"]}`, false, false).Code; got != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated deletion: got %d want 401", got)
+	}
+	// Use a real session to exercise the cookie-only CSRF check.
+	login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"token":"api"}`))
+	login.RemoteAddr = "127.0.0.1:1234"
+	loginW := httptest.NewRecorder()
+	server.Handler.ServeHTTP(loginW, login)
+	if loginW.Code != http.StatusOK {
+		t.Fatalf("login: %d %s", loginW.Code, loginW.Body.String())
+	}
+	cookie := loginW.Result().Cookies()[0]
+	csrfReq := httptest.NewRequest(http.MethodPost, "/api/v1/repos/delete", strings.NewReader(`{"keys":["a"]}`))
+	csrfReq.AddCookie(cookie)
+	csrfW := httptest.NewRecorder()
+	server.Handler.ServeHTTP(csrfW, csrfReq)
+	if csrfW.Code != http.StatusForbidden {
+		t.Fatalf("cookie without CSRF: %d %s", csrfW.Code, csrfW.Body.String())
+	}
+
+	for _, payload := range []string{
+		`{`,
+		`{"keys":[]}`,
+		`{"keys":[" "]}`,
+		`{"keys":["a"],"unknown":true}`,
+		`{"keys":["a"]} {}`,
+	} {
+		w := request(payload, true, false)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("payload %q: got %d %s", payload, w.Code, w.Body.String())
+		}
+	}
+	var tooMany strings.Builder
+	tooMany.WriteString(`{"keys":[`)
+	for i := 0; i < 501; i++ {
+		if i > 0 {
+			tooMany.WriteByte(',')
+		}
+		fmt.Fprintf(&tooMany, `"k%d"`, i)
+	}
+	tooMany.WriteString(`]}`)
+	if w := request(tooMany.String(), true, false); w.Code != http.StatusBadRequest {
+		t.Fatalf("501 keys: got %d %s", w.Code, w.Body.String())
+	}
+	w := request(`{"keys":[" a ","a","b"],"delete_files":true}`, true, false)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":2`) || !strings.Contains(w.Body.String(), `"kept_shared_files":1`) {
+		t.Fatalf("delete response: %d %s", w.Code, w.Body.String())
+	}
+	if len(deleter.keys) != 2 || deleter.keys[0] != "a" || deleter.keys[1] != "b" || !deleter.files {
+		t.Fatalf("deduped call: keys=%v deleteFiles=%v", deleter.keys, deleter.files)
+	}
+
+	deleter.err = &backup.ConflictError{RunID: "run-1", RetryAfter: 15}
+	w = request(`{"keys":["a"]}`, true, false)
+	var conflict map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &conflict); err != nil || w.Code != http.StatusConflict || w.Header().Get("Retry-After") != "15" || conflict["run_id"] != "run-1" || conflict["retry_after"] != float64(15) || conflict["error"] == nil {
+		t.Fatalf("conflict response: %d headers=%v body=%s err=%v", w.Code, w.Header(), w.Body.String(), err)
+	}
+}
+
+func TestReposReportsOrphanSourcesAndAvailableSources(t *testing.T) {
+	cfg := config.Config{Sources: []config.Source{{ID: "live", Type: "github"}}}
+	store := state.NewJSONStore(t.TempDir())
+	if err := store.Update(func(s *state.Snapshot) {
+		s.Repos["live:1"] = state.Repository{SourceID: "live", FullName: "alice/live"}
+		s.Repos["old:2"] = state.Repository{SourceID: "old", FullName: "alice/old"}
+		s.Repos["gone:3"] = state.Repository{SourceID: "gone", FullName: "alice/gone"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := NewWithOptions(context.Background(), Options{
+		HTTP:   config.HTTP{BindAddr: "127.0.0.1:8080", Token: "api"},
+		Runner: statusRunner{store: store}, ConfigController: &stubConfigCtrl{cfg: cfg},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil)
+	req.Header.Set("Authorization", "Bearer api")
+	w := httptest.NewRecorder()
+	server.Handler.ServeHTTP(w, req)
+	var body struct {
+		AvailableSources []string `json:"available_sources"`
+		Repos            []struct {
+			SourceID     string `json:"source_id"`
+			OrphanSource bool   `json:"orphan_source"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("repos response: %d %s %v", w.Code, w.Body.String(), err)
+	}
+	if len(body.AvailableSources) != 3 || body.AvailableSources[0] != "gone" || body.AvailableSources[1] != "live" || body.AvailableSources[2] != "old" {
+		t.Fatalf("available sources: %v", body.AvailableSources)
+	}
+	orphans := map[string]bool{}
+	for _, repo := range body.Repos {
+		orphans[repo.SourceID] = repo.OrphanSource
+	}
+	if orphans["live"] || !orphans["old"] || !orphans["gone"] {
+		t.Fatalf("orphan flags: %v", orphans)
 	}
 }
 

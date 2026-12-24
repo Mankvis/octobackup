@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -164,6 +167,209 @@ func (m *runtimeManager) Snapshot() (state.Snapshot, error) {
 	r := m.runner
 	m.mu.RUnlock()
 	return r.Snapshot()
+}
+
+func (m *runtimeManager) DeleteRepos(_ context.Context, keys []string, deleteFiles bool) (api.DeleteReposResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if active := m.runner.Active(); active != nil {
+		return api.DeleteReposResult{}, &backup.ConflictError{RunID: active.ID, RetryAfter: 15}
+	}
+
+	keySet := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		keySet[key] = true
+	}
+	orderedKeys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		orderedKeys = append(orderedKeys, key)
+	}
+	sort.Strings(orderedKeys)
+	removed := make([]state.Repository, 0, len(keySet))
+	var result api.DeleteReposResult
+	usedLocal := make(map[string]bool)
+	usedWiki := make(map[string]bool)
+	usedArchive := make(map[string]bool)
+	if err := m.store.Update(func(s *state.Snapshot) {
+		for _, key := range orderedKeys {
+			repo, ok := s.Repos[key]
+			if !ok {
+				continue
+			}
+			removed = append(removed, repo)
+			delete(s.Repos, key)
+			result.Deleted++
+		}
+		for _, repo := range s.Repos {
+			usedLocal[strings.ToLower(repo.LocalPath)] = true
+			usedWiki[strings.ToLower(repo.WikiPath)] = true
+			usedArchive[strings.ToLower(repo.ArchivePath)] = true
+		}
+	}); err != nil {
+		return api.DeleteReposResult{}, err
+	}
+
+	if deleteFiles && result.Deleted > 0 {
+		localSeen := make(map[string]bool)
+		wikiSeen := make(map[string]bool)
+		archiveSeen := make(map[string]bool)
+		for _, repo := range removed {
+			localKey := strings.ToLower(repo.LocalPath)
+			if repo.LocalPath != "" && !localSeen[localKey] {
+				localSeen[localKey] = true
+				if usedLocal[localKey] {
+					result.KeptSharedFiles++
+				} else {
+					if localPath, exists, safe := safeDeletePath(m.cfg.Backup.DataDir, "repos", repo.LocalPath, validLocalRepoPath); safe {
+						if exists && removeRepositoryPath(localPath, m.logger) {
+							result.DeletedFiles++
+						}
+						if metadataPath, exists, safe := safeDeletePath(m.cfg.Backup.DataDir, "metadata", metadataPathFor(repo.LocalPath), validMetadataPath); safe && exists {
+							removeRepositoryPath(metadataPath, m.logger)
+						}
+					}
+				}
+			}
+
+			wikiKey := strings.ToLower(repo.WikiPath)
+			if repo.WikiPath != "" && !wikiSeen[wikiKey] {
+				wikiSeen[wikiKey] = true
+				if !usedWiki[wikiKey] && !usedLocal[wikiKey] {
+					if wikiPath, exists, safe := safeDeletePath(m.cfg.Backup.DataDir, "repos", repo.WikiPath, validWikiRepoPath); safe && exists && removeRepositoryPath(wikiPath, m.logger) {
+						result.DeletedFiles++
+					}
+				}
+			}
+
+			archiveKey := strings.ToLower(repo.ArchivePath)
+			if repo.ArchivePath != "" && !archiveSeen[archiveKey] {
+				archiveSeen[archiveKey] = true
+				if !usedArchive[archiveKey] {
+					if archivePath, exists, safe := safeDeletePath(m.cfg.Backup.DataDir, "archived", repo.ArchivePath, validArchivePath); safe && exists && removeRepositoryPath(archivePath, m.logger) {
+						result.DeletedFiles++
+					}
+				}
+			}
+		}
+	}
+
+	if m.logger != nil {
+		m.logger.Info("backup repository records deleted", "deleted", result.Deleted, "delete_files", deleteFiles, "deleted_files", result.DeletedFiles, "kept_shared_files", result.KeptSharedFiles)
+	}
+	return result, nil
+}
+
+func validLocalRepoPath(raw string) bool {
+	parts := strings.Split(raw, "/")
+	if len(parts) != 3 || !source.ValidSegment(parts[0]) || !source.ValidSegment(parts[1]) || !source.ValidSegment(parts[2]) {
+		return false
+	}
+	base := strings.TrimSuffix(parts[2], ".git")
+	return base != parts[2] && base != "" && !strings.HasPrefix(parts[2], ".")
+}
+
+func validWikiRepoPath(raw string) bool {
+	if !validLocalRepoPath(raw) {
+		return false
+	}
+	part := strings.Split(raw, "/")[2]
+	base := strings.TrimSuffix(part, ".wiki.git")
+	return base != part && base != ""
+}
+
+func validMetadataPath(raw string) bool {
+	parts := strings.Split(raw, "/")
+	return len(parts) == 3 && source.ValidSegment(parts[0]) && source.ValidSegment(parts[1]) && source.ValidSegment(parts[2])
+}
+
+func validArchivePath(raw string) bool {
+	if raw == "" || filepath.IsAbs(raw) || strings.Contains(raw, "\\") {
+		return false
+	}
+	parts := strings.Split(raw, "/")
+	for _, part := range parts {
+		if !source.ValidSegment(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func metadataPathFor(localPath string) string {
+	if !validLocalRepoPath(localPath) {
+		return ""
+	}
+	parts := strings.Split(localPath, "/")
+	parts[2] = strings.TrimSuffix(parts[2], ".git")
+	return strings.Join(parts, "/")
+}
+
+// safeDeletePath validates containment and every existing component before a
+// caller can pass the path to RemoveAll. Any symlink in the rooted path rejects
+// the deletion, including a symlink at the target itself.
+func safeDeletePath(dataDir, rootName, relative string, valid func(string) bool) (path string, exists, safe bool) {
+	if !valid(relative) {
+		return "", false, false
+	}
+	root, err := filepath.Abs(filepath.Join(dataDir, rootName))
+	if err != nil {
+		return "", false, false
+	}
+	full := filepath.Join(root, filepath.FromSlash(relative))
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false, false
+	}
+	rootInfo, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return full, false, true
+	}
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return "", false, false
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false, false
+	}
+	resolvedRoot, err = filepath.Abs(resolvedRoot)
+	if err != nil {
+		return "", false, false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	current := root
+	for index, part := range parts {
+		current = filepath.Join(current, filepath.FromSlash(part))
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return full, false, true
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return "", false, false
+		}
+		if index != len(parts)-1 && !info.IsDir() {
+			return "", false, false
+		}
+	}
+	resolvedFull, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return "", false, false
+	}
+	relResolved, err := filepath.Rel(resolvedRoot, resolvedFull)
+	if err != nil || relResolved == "." || relResolved == ".." || strings.HasPrefix(relResolved, ".."+string(filepath.Separator)) || filepath.IsAbs(relResolved) {
+		return "", false, false
+	}
+	return full, true, true
+}
+
+func removeRepositoryPath(path string, logger *slog.Logger) bool {
+	if err := os.RemoveAll(path); err != nil {
+		if logger != nil {
+			logger.Warn("could not remove backup repository path", "path", path, "error", err)
+		}
+		return false
+	}
+	return true
 }
 
 func (m *runtimeManager) NextRun() *time.Time {

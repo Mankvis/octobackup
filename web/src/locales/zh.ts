@@ -125,7 +125,7 @@ export const zh = {
     lastRun: '最近运行',
     quickActions: '快捷操作',
     quickStart: {
-      title: '欢迎使用 octobackup',
+      title: '欢迎使用 OctoBackup',
       subtitle: '只需 3 步完成账号连接、目标配置与首次自动备份',
       step1Title: '添加账号',
       step1Desc: '连接 GitHub / Gitea / Forgejo 账号并验证只读 Token',

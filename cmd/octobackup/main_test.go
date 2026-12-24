@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/cgi"
@@ -18,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mankvis/octobackup/internal/backup"
 	"github.com/Mankvis/octobackup/internal/config"
+	"github.com/Mankvis/octobackup/internal/source"
+	"github.com/Mankvis/octobackup/internal/state"
 )
 
 func TestRemovedTaskDoesNotDeleteAccountManagedToken(t *testing.T) {
@@ -41,6 +45,158 @@ func TestRemovedTaskDoesNotDeleteAccountManagedToken(t *testing.T) {
 	if config.ManagedSecretExists(dir, "account", "acct") || config.ManagedSecretExists(dir, "source", "acct") {
 		t.Fatal("removed account did not clean both managed token paths")
 	}
+}
+
+func TestDeleteReposPreservesFilesWithoutDeleteFiles(t *testing.T) {
+	m, store, dataDir := deletionTestManager(t, map[string]state.Repository{
+		"main:1": {SourceID: "main", LocalPath: "github.com/alice/project.git"},
+	})
+	local := filepath.Join(dataDir, "repos", "github.com", "alice", "project.git")
+	if err := os.MkdirAll(local, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "HEAD"), []byte("ref: refs/heads/main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.DeleteRepos(context.Background(), []string{"main:1"}, false)
+	if err != nil || result.Deleted != 1 || result.DeletedFiles != 0 {
+		t.Fatalf("delete result: %+v %v", result, err)
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Fatalf("local repo was removed: %v", err)
+	}
+	snapshot, err := store.Snapshot()
+	if err != nil || len(snapshot.Repos) != 0 {
+		t.Fatalf("remaining records: %+v %v", snapshot.Repos, err)
+	}
+}
+
+func TestDeleteReposRemovesUnsharedAndKeepsSharedFiles(t *testing.T) {
+	localPath := "github.com/alice/shared.git"
+	uniquePath := "github.com/alice/unique.git"
+	m, _, dataDir := deletionTestManager(t, map[string]state.Repository{
+		"main:1": {SourceID: "main", LocalPath: localPath},
+		"old:1":  {SourceID: "old", LocalPath: localPath},
+		"main:2": {SourceID: "main", LocalPath: uniquePath},
+	})
+	for _, relative := range []string{localPath, uniquePath} {
+		path := filepath.Join(dataDir, "repos", filepath.FromSlash(relative))
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "HEAD"), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		meta := filepath.Join(dataDir, "metadata", "github.com", "alice", strings.TrimSuffix(filepath.Base(path), ".git"))
+		if err := os.MkdirAll(meta, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(meta, "repo.json"), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := m.DeleteRepos(context.Background(), []string{"main:1", "main:2"}, true)
+	if err != nil || result.Deleted != 2 || result.DeletedFiles != 1 || result.KeptSharedFiles != 1 {
+		t.Fatalf("delete result: %+v %v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "repos", filepath.FromSlash(localPath))); err != nil {
+		t.Fatalf("shared repository removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "metadata", "github.com", "alice", "shared")); err != nil {
+		t.Fatalf("shared metadata removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, "repos", filepath.FromSlash(uniquePath))); !os.IsNotExist(err) {
+		t.Fatalf("unique repository still exists: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, "metadata", "github.com", "alice", "unique")); !os.IsNotExist(err) {
+		t.Fatalf("unique metadata still exists: %v", err)
+	}
+}
+
+func TestDeleteReposRejectsTraversalAndSymlinkPaths(t *testing.T) {
+	outside := t.TempDir()
+	marker := filepath.Join(outside, "keep-me")
+	if err := os.WriteFile(marker, []byte("safe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, "repos"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dataDir, "repos", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "archived"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dataDir, "archived", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	repos := map[string]state.Repository{
+		"bad-local":    {SourceID: "main", LocalPath: "../outside.git"},
+		"link-local":   {SourceID: "main", LocalPath: "escape/alice/repo.git"},
+		"bad-archive":  {SourceID: "main", ArchivePath: "../../outside"},
+		"link-archive": {SourceID: "main", ArchivePath: "escape/file.tar"},
+	}
+	m, _, _ := deletionTestManagerAt(t, dataDir, repos)
+	result, err := m.DeleteRepos(context.Background(), []string{"bad-local", "link-local", "bad-archive", "link-archive"}, true)
+	if err != nil || result.Deleted != len(repos) || result.DeletedFiles != 0 {
+		t.Fatalf("delete unsafe records: %+v %v", result, err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("outside marker was removed: %v", err)
+	}
+}
+
+func TestDeleteReposConflictsWithActiveBackup(t *testing.T) {
+	cfg := config.Config{Backup: config.Backup{DataDir: t.TempDir(), MaxConcurrency: 1}}
+	store := state.NewJSONStore(cfg.Backup.DataDir)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	runner := backup.New(cfg, []source.Source{pausedManagerSource{}}, nil, store, logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		runner.Wait()
+	}()
+	runID, err := runner.Start(ctx, backup.Incremental)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &runtimeManager{cfg: cfg, store: store, runner: runner}
+	_, err = m.DeleteRepos(context.Background(), []string{"missing"}, false)
+	var conflict *backup.ConflictError
+	if !errors.As(err, &conflict) || conflict.RunID != runID || conflict.RetryAfter != 15 {
+		t.Fatalf("active backup conflict: %#v", err)
+	}
+}
+
+func deletionTestManager(t *testing.T, repos map[string]state.Repository) (*runtimeManager, *state.JSONStore, string) {
+	t.Helper()
+	return deletionTestManagerAt(t, t.TempDir(), repos)
+}
+
+func deletionTestManagerAt(t *testing.T, dataDir string, repos map[string]state.Repository) (*runtimeManager, *state.JSONStore, string) {
+	t.Helper()
+	cfg := config.Config{Backup: config.Backup{DataDir: dataDir, MaxConcurrency: 1}}
+	store := state.NewJSONStore(dataDir)
+	if err := store.Update(func(snapshot *state.Snapshot) {
+		for key, repo := range repos {
+			snapshot.Repos[key] = repo
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runner := backup.New(cfg, nil, nil, store, nil)
+	return &runtimeManager{cfg: cfg, store: store, runner: runner}, store, dataDir
+}
+
+type pausedManagerSource struct{}
+
+func (pausedManagerSource) ID() string                      { return "main" }
+func (pausedManagerSource) Credentials() source.Credentials { return source.Credentials{} }
+func (pausedManagerSource) List(ctx context.Context) ([]source.Repository, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func TestCLIArguments(t *testing.T) {

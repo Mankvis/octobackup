@@ -212,6 +212,11 @@ export default function Repositories() {
     return opts
   }, [sources, data?.available_sources, t.repos.orphanSourceTag])
 
+  // Clear cross-filter selections when filter criteria change to prevent accidental deletion of hidden rows
+  useEffect(() => {
+    setSelectedKeys(new Set())
+  }, [sourceFilter, statusFilter, visibilityFilter, search])
+
   const pageRepos = data?.repos ?? []
   const pageSelectedCount = useMemo(
     () => pageRepos.filter(r => selectedKeys.has(r.key)).length,

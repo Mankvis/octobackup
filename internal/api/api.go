@@ -945,10 +945,10 @@ func (h *handlers) repos(w http.ResponseWriter, req *http.Request) {
 	end := min(start+pageSize, total)
 
 	respond(w, http.StatusOK, map[string]any{
-		"total":     total,
-		"page":      page,
-		"page_size": pageSize,
-		"repos":     filtered[start:end],
+		"total":             total,
+		"page":              page,
+		"page_size":         pageSize,
+		"repos":             filtered[start:end],
 		"available_sources": availableSources,
 	})
 }

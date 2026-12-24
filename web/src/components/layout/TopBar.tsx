@@ -17,9 +17,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { SidebarLinks, SignOutButton } from './Sidebar'
+import { SidebarLinks, SidebarFooter } from './Sidebar'
 import { BrandLogo } from '@/components/BrandLogo'
-import { Separator } from '@/components/ui/separator'
 
 interface TopBarProps {
   running?: boolean
@@ -50,18 +49,13 @@ export default function TopBar({ running = false }: TopBarProps) {
         <Menu className="h-5 w-5" />
       </Button>
 
-      {/* Logo + version */}
+      {/* Brand */}
       <Link
         to="/"
         className="flex items-center gap-2.5 font-semibold rounded-md px-1 -mx-1 py-0.5 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity"
       >
         <BrandLogo className="h-7 w-7 rounded-md shadow-xs" />
-        <span className="text-sm font-bold tracking-tight">octobackup</span>
-        {meta?.version && (
-          <Badge variant="secondary" className="text-[11px] font-mono px-1.5 py-0 h-5">
-            v{meta.version}
-          </Badge>
-        )}
+        <span className="text-[15px] font-bold tracking-tight">OctoBackup</span>
       </Link>
 
       {/* Spacer */}
@@ -123,18 +117,17 @@ export default function TopBar({ running = false }: TopBarProps) {
 
       {/* Mobile nav sheet */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-64 p-4">
+        <SheetContent side="left" className="flex w-64 flex-col p-4">
           <SheetHeader>
-            <SheetTitle className="flex items-center gap-2">
+            <SheetTitle className="flex items-center gap-2.5">
               <BrandLogo className="h-6 w-6 rounded-md" />
-              <span>octobackup</span>
+              <span className="tracking-tight">OctoBackup</span>
             </SheetTitle>
           </SheetHeader>
-          <div className="mt-4">
+          <div className="mt-4 flex-1 overflow-y-auto">
             <SidebarLinks onNavigate={() => setMobileOpen(false)} />
-            <Separator className="my-4" />
-            <SignOutButton className="w-full" />
           </div>
+          <SidebarFooter />
         </SheetContent>
       </Sheet>
     </header>

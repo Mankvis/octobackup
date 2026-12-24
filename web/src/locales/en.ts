@@ -127,7 +127,7 @@ export const en: Translations = {
     lastRun: 'Last run',
     quickActions: 'Quick Actions',
     quickStart: {
-      title: 'Welcome to octobackup',
+      title: 'Welcome to OctoBackup',
       subtitle: 'Follow 3 simple steps to connect your account, pick destinations, and automate backups',
       step1Title: 'Connect an Account',
       step1Desc: 'Add a GitHub, Gitea, or Forgejo account with a read-only token',
