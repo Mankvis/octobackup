@@ -192,7 +192,7 @@ git -C data/repos/github.com/OWNER/REPO.git push --tags NEW_REMOTE_URL
 
 仓库内置 3 条 GitHub Actions 流水线（位于 `.github/workflows/`）：
 - **`ci.yml`**：每次 Push / PR 自动校验前端 TypeScript + Vite 构建、Go `vet`、竞态测试（含 `-tags webui`）以及 Docker 构建干跑。
-- **`docker.yml`**：推送至 `main` 自动构建 `edge` 标签；推送语义化标签 `v*.*.*` 自动构建并发布 `linux/amd64` + `linux/arm64` 多架构镜像至 GHCR（`latest`、`0.4`、`0.4.0`），附带 OCI 标签、SBOM 与构建溯源证明。
+- **`docker.yml`**：推送至 `main` 自动构建并发布 `linux/amd64` + `linux/arm64` 多架构 `latest` 镜像至 GHCR；推送语义化标签 `v*.*.*` 额外发布版本标签（如 `0.4`、`0.4.0` 与 `latest`），附带 OCI 标签、SBOM 与构建溯源证明。
 - **`release.yml`**：推送 `v*.*.*` 标签自动打包 Linux / macOS（amd64 & arm64）内置 WebUI 二进制、生成 `checksums.txt` 并发布 GitHub Release。
 
 发布新版本只需推送 Tag：

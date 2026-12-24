@@ -177,7 +177,7 @@ git -C data/repos/github.com/OWNER/REPO.git push --tags NEW_REMOTE_URL
 
 Three workflows live under `.github/workflows/`:
 - **`ci.yml`**: Runs TypeScript + Vite build, `go vet`, `go test -race` (with and without `-tags webui`), and a Docker build check on every push and PR.
-- **`docker.yml`**: Builds and publishes multi-arch (`linux/amd64`, `linux/arm64`) images to GHCR (`ghcr.io/<owner>/octobackup`) with Buildx GHA caching, OCI labels, SBOM, and provenance attestations (`edge` on `main`, semver + `latest` on `v*.*.*` tags).
+- **`docker.yml`**: Builds and publishes multi-arch (`linux/amd64`, `linux/arm64`) images to GHCR (`ghcr.io/<owner>/octobackup`) with Buildx GHA caching, OCI labels, SBOM, and provenance attestations (`latest` on `main`; semver + `latest` on `v*.*.*` tags).
 - **`release.yml`**: Builds embedded-WebUI release tarballs (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`), generates `checksums.txt`, and publishes a GitHub Release on `v*.*.*` tags.
 
 Cut a release by pushing a semver tag:
