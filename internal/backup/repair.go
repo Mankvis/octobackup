@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mankvis/octobackup/internal/atomicfile"
+	"github.com/Mankvis/octobackup/internal/gitcmd"
 	"github.com/Mankvis/octobackup/internal/source"
 )
 
@@ -30,7 +31,9 @@ func (r *Runner) pullAndVerify(ctx context.Context, mode, dir string, job task) 
 	empty, err := pull()
 	if err != nil {
 		if repairable && !sourceBreaker(err) && ctx.Err() == nil {
-			if job.prior.ConsecutiveFailures >= r.cfg.RepairAfterFailures-1 || (mode == Full && r.cfg.VerifyOnFull && r.git.Verify(ctx, dir) != nil && ctx.Err() == nil) {
+			invalidBare := errors.Is(err, gitcmd.ErrInvalidBareRepo)
+			if invalidBare || job.prior.ConsecutiveFailures >= r.cfg.RepairAfterFailures-1 || (mode == Full && r.cfg.VerifyOnFull && r.git.Verify(ctx, dir) != nil && ctx.Err() == nil) {
+				r.log.Warn("repairing invalid or corrupted local repository", "repository", r.redact.Replace(job.repo.FullName), "reason", r.redact.Replace(err.Error()))
 				return r.repair(ctx, dir, job)
 			}
 		}

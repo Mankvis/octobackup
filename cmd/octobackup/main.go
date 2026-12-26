@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -84,6 +85,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	baseLogger := cfg.Log.Logger(stderr)
 	logBuffer := logbuf.NewBuffer(logbuf.DefaultCapacity, logbuf.NewRedactor(cfg))
 	logger := slog.New(logbuf.NewRingHandler(baseLogger.Handler(), logBuffer))
+	warnIfTempDataDir(logger, cfg.Backup.DataDir)
 	git := gitcmd.New()
 	store := state.NewJSONStore(cfg.Backup.DataDir)
 	if command == "run" {
@@ -163,4 +165,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	mgr.Wait()
 	return err
+}
+
+func warnIfTempDataDir(logger *slog.Logger, dataDir string) {
+	if logger == nil || strings.TrimSpace(dataDir) == "" {
+		return
+	}
+	clean := filepath.Clean(dataDir)
+	resolved := clean
+	if eval, err := filepath.EvalSymlinks(clean); err == nil {
+		resolved = eval
+	}
+	if isTempPath(clean) || isTempPath(resolved) {
+		logger.Warn("data_dir is inside a temporary directory; OS cleanup may remove Git metadata", "data_dir", dataDir)
+	}
+}
+
+func isTempPath(p string) bool {
+	clean := filepath.Clean(p)
+	for _, prefix := range []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"} {
+		if clean == prefix || strings.HasPrefix(clean, prefix+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
 }

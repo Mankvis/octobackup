@@ -681,15 +681,60 @@ func TestConsecutiveFailuresTriggerRepairAtThreshold(t *testing.T) {
 type repairFixtureGit struct {
 	testGit
 	repairCalls, verifyCalls int
+	pullErr                  error
 	verifyErr                error
 }
 
 func (g *repairFixtureGit) Pull(_ context.Context, dir string, _ source.Repository, _ source.Credentials, _, _ bool) (bool, error) {
 	if !strings.HasSuffix(dir, repairSuffix) {
+		if g.pullErr != nil {
+			return false, g.pullErr
+		}
 		return false, errors.New("fixture fetch failure")
 	}
 	g.repairCalls++
 	return false, os.Mkdir(dir, 0700)
+}
+
+func TestInvalidBareRepoRepairsImmediatelyOnIncremental(t *testing.T) {
+	for _, threshold := range []int{0, 3} {
+		t.Run(fmt.Sprint(threshold), func(t *testing.T) {
+			cfg := testConfig(t)
+			cfg.Backup.RepairAfterFailures = threshold
+			store := state.NewJSONStore(cfg.Backup.DataDir)
+			repo := fixtures(1)[0]
+			local := filepath.Join(cfg.Backup.DataDir, "repos", "example.test", "alice", "repo-1.git")
+			if err := os.MkdirAll(local, 0700); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if err := store.Update(func(s *state.Snapshot) {
+				s.Repos["main:1"] = state.Repository{
+					SourceID: "main", RepoID: repo.ID, Host: repo.Host,
+					FullName: repo.FullName, LocalPath: "example.test/alice/repo-1.git",
+					LastFullFetchAt: &now, ConsecutiveFailures: 0, Status: "updated",
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			g := &repairFixtureGit{pullErr: gitcmd.ErrInvalidBareRepo}
+			r := New(cfg, []source.Source{testSource{list: func(context.Context) ([]source.Repository, error) { return []source.Repository{repo}, nil }}}, g, store, discardLog())
+			err := r.Run(context.Background(), Incremental)
+			if threshold == 0 {
+				if err == nil || g.repairCalls != 0 {
+					t.Fatalf("expected repair disabled when threshold=0: err=%v calls=%d", err, g.repairCalls)
+				}
+				return
+			}
+			if err != nil || g.repairCalls != 1 || g.verifyCalls != 1 {
+				t.Fatalf("expected immediate repair on invalid bare repo: err=%v git=%+v", err, g)
+			}
+			q, err := os.ReadDir(filepath.Join(cfg.Backup.DataDir, "corrupted"))
+			if err != nil || len(q) != 1 {
+				t.Fatalf("expected broken repo quarantined: %v %v", q, err)
+			}
+		})
+	}
 }
 func (g *repairFixtureGit) Verify(_ context.Context, dir string) error {
 	g.verifyCalls++

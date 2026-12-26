@@ -343,3 +343,24 @@ targets:
 		t.Fatalf("state: %s %v", snapshot, err)
 	}
 }
+
+func TestIsTempPath(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"/tmp", true},
+		{"/tmp/octobackup/data", true},
+		{"/private/tmp/octobackup/data", true},
+		{"/var/tmp/octobackup", true},
+		{"/private/var/tmp/octobackup", true},
+		{"/data", false},
+		{"/opt/octobackup/data", false},
+		{"/tmp-data/octobackup", false},
+	}
+	for _, tc := range cases {
+		if got := isTempPath(tc.path); got != tc.want {
+			t.Errorf("isTempPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}

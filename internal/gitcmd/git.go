@@ -22,6 +22,9 @@ import (
 	"github.com/Mankvis/octobackup/internal/version"
 )
 
+// ErrInvalidBareRepo indicates an existing backup directory is no longer a valid bare Git repository.
+var ErrInvalidBareRepo = errors.New("backup path is not a valid bare Git repository")
+
 type Client struct {
 	binary    string
 	retryBase time.Duration
@@ -169,7 +172,7 @@ func (c *Client) checkBare(ctx context.Context, dir string) error {
 	}
 	out, err := c.local(ctx, dir, "rev-parse", "--is-bare-repository")
 	if err != nil || out != "true" {
-		return errors.New("backup path is not a valid bare Git repository")
+		return ErrInvalidBareRepo
 	}
 	return nil
 }

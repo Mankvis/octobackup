@@ -128,6 +128,11 @@ export function translateFriendlyError(raw: string, zh: boolean): string {
       ? '全部仓库均备份失败，请检查网络连接或账号令牌权限'
       : 'All repositories failed — check network connectivity and account token permissions'
   }
+  if (/backup path is not a valid bare Git repository/i.test(err)) {
+    return zh
+      ? '本地裸仓库结构已损坏或缺失（如被系统清理），将自动隔离并重新拉取'
+      : 'Local bare Git repository is corrupted or incomplete — will be quarantined and re-cloned automatically'
+  }
   if (/disk space/i.test(err)) {
     return zh
       ? `本地磁盘剩余空间不足（${err}）`
@@ -164,6 +169,32 @@ export function formatFriendlyLog(entry: LogEntry, locale: string): FriendlyLogI
   const friendlyErr = translateFriendlyError(rawErr, zh)
 
   switch (entry.msg) {
+    case 'data_dir is inside a temporary directory; OS cleanup may remove Git metadata': {
+      const dir = attrStr(attrs, 'data_dir')
+      return {
+        tone: 'warn',
+        badge: zh ? '目录警告' : 'Warning',
+        title: zh
+          ? '备份数据目录位于系统临时目录（/tmp），可能被系统自动清理'
+          : 'Backup data_dir is inside a temporary directory (/tmp) and may be purged by the OS',
+        detail: dir
+          ? zh
+            ? `当前路径：${dir}（建议迁移到持久化目录）`
+            : `Current path: ${dir} (move to a persistent directory)`
+          : undefined,
+      }
+    }
+    case 'repairing invalid or corrupted local repository': {
+      const reason = translateFriendlyError(attrStr(attrs, 'reason'), zh)
+      return {
+        tone: 'warn',
+        badge: zh ? '自动修复' : 'Auto Repair',
+        title: zh
+          ? `检测到本地仓库损坏，正在自动隔离并重新拉取：${repo}`
+          : `Repairing corrupted local repository: ${repo}`,
+        detail: reason || undefined,
+      }
+    }
     case 'HTTP listening': {
       const addr = attrStr(attrs, 'address')
       return {
