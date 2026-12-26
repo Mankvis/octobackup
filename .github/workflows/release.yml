@@ -2,20 +2,185 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (for example 0.4.0)
-        required: true
-        default: 0.4.0
+        description: Optional explicit version (e.g. 1.0.0); leave blank to auto-bump from commits
+        required: false
+        default: ""
+        type: string
+      force:
+        description: Force a patch release even if only docs/ci/chore commits exist since the last tag
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    name: Plan release version
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.calc.outputs.should_release }}
+      version: ${{ steps.calc.outputs.version }}
+      tag: ${{ steps.calc.outputs.tag }}
+    steps:
+      - name: Check out source with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calculate next release version
+        id: calc
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+          BREAKING_RE = re.compile(r"^[a-z]+(\([^)]+\))?!:")
+          FEAT_RE = re.compile(r"^feat(\([^)]+\))?:")
+          PATCH_RE = re.compile(r"^(fix|perf|refactor|revert|build)(\([^)]+\))?:")
+          SKIP_RE = re.compile(r"^(docs|ci|chore|test|style)(\([^)]+\))?:")
+
+          def git(*args, check=True):
+              res = subprocess.run(["git", *args], capture_output=True, text=True)
+              if check and res.returncode != 0:
+                  raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
+              return res.stdout.strip(), res.returncode
+
+          def write_outputs(should_release, version="", tag=""):
+              out = os.environ["GITHUB_OUTPUT"]
+              with open(out, "a", encoding="utf-8") as fh:
+                  fh.write(f"should_release={'true' if should_release else 'false'}\n")
+                  fh.write(f"version={version}\n")
+                  fh.write(f"tag={tag}\n")
+              print(f"Release plan: should_release={should_release}, version={version}, tag={tag}")
+
+          event = os.environ.get("EVENT_NAME", "")
+          ref_name = os.environ.get("REF_NAME", "")
+          ref_type = os.environ.get("REF_TYPE", "")
+          input_version = os.environ.get("INPUT_VERSION", "").strip()
+          input_force = os.environ.get("INPUT_FORCE", "false").lower() == "true"
+
+          # 1. Explicit manual tag push (e.g. git push origin v1.0.0)
+          if ref_type == "tag":
+              version = ref_name.lstrip("v")
+              write_outputs(True, version, ref_name)
+              sys.exit(0)
+
+          # 2. Explicit version via workflow_dispatch
+          if event == "workflow_dispatch" and input_version:
+              m = SEMVER_RE.match(input_version)
+              if not m:
+                  print(f"::error::Invalid version '{input_version}'; expected X.Y.Z or vX.Y.Z", file=sys.stderr)
+                  sys.exit(1)
+              version = f"{m.group(1)}.{m.group(2)}.{m.group(3)}"
+              write_outputs(True, version, f"v{version}")
+              sys.exit(0)
+
+          # 3. Auto-semver calculation from commits since last v*.*.* tag
+          last_tag, rc = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", check=False)
+          if rc != 0 or not last_tag:
+              # No semver tags exist yet; seed from internal/version/version.go
+              version = "0.4.0"
+              try:
+                  with open("internal/version/version.go", encoding="utf-8") as fh:
+                      m = re.search(r'var\s+Number\s*=\s*"([^"]+)"', fh.read())
+                      if m:
+                          version = m.group(1).lstrip("v")
+              except OSError:
+                  pass
+              write_outputs(True, version, f"v{version}")
+              sys.exit(0)
+
+          m = SEMVER_RE.match(last_tag)
+          if not m:
+              print(f"::error::Latest tag '{last_tag}' is not valid semver", file=sys.stderr)
+              sys.exit(1)
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+          raw_log, _ = git("log", f"{last_tag}..HEAD", "--format=%H%x1f%s%x1f%b%x1e")
+          commits = [entry.strip() for entry in raw_log.split("\x1e") if entry.strip()]
+          if not commits:
+              print(f"No commits since {last_tag}; skipping release.")
+              write_outputs(False)
+              sys.exit(0)
+
+          # Bump levels: 0=none, 1=patch, 2=minor, 3=breaking
+          level = 0
+          for entry in commits:
+              parts = entry.split("\x1f")
+              sha = parts[0].strip()
+              subject = parts[1].strip() if len(parts) > 1 else ""
+              body = parts[2].strip() if len(parts) > 2 else ""
+
+              if "BREAKING CHANGE" in body or BREAKING_RE.match(subject):
+                  level = max(level, 3)
+              elif FEAT_RE.match(subject):
+                  level = max(level, 2)
+              elif PATCH_RE.match(subject):
+                  level = max(level, 1)
+              elif SKIP_RE.match(subject):
+                  continue
+              else:
+                  # Non-conventional commit message: release as patch if it changed non-doc files
+                  files_out, _ = git("diff-tree", "--no-commit-id", "--name-only", "-r", sha)
+                  changed = [f for f in files_out.splitlines() if f]
+                  if any(not (f.endswith(".md") or f.startswith("docs/")) for f in changed):
+                      level = max(level, 1)
+
+          if level == 0:
+              if input_force:
+                  level = 1
+              else:
+                  print(f"Only non-release commits (docs/ci/chore/test/style) since {last_tag}; skipping release.")
+                  write_outputs(False)
+                  sys.exit(0)
+
+          if level == 3:
+              if major == 0:
+                  minor += 1
+                  patch = 0
+              else:
+                  major += 1
+                  minor = 0
+                  patch = 0
+          elif level == 2:
+              minor += 1
+              patch = 0
+          else:
+              patch += 1
+
+          all_tags_out, _ = git("tag", "-l", "v[0-9]*.[0-9]*.[0-9]*")
+          existing_tags = set(all_tags_out.splitlines())
+          while f"v{major}.{minor}.{patch}" in existing_tags:
+              patch += 1
+
+          version = f"{major}.{minor}.{patch}"
+          write_outputs(True, version, f"v{version}")
+          PY
+
   build-binaries:
-    name: Build release archives
+    name: Verify & build release archives
+    needs: plan
+    if: needs.plan.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -40,18 +205,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Vet and test Go packages
+        run: |
+          go vet ./...
+          go vet -tags webui ./...
+          go test -race -count=1 ./...
+          go test -tags webui -race -count=1 ./...
+
       - name: Compile and package release binaries
         env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          DISPATCH_VERSION: ${{ inputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          if [ "$REF_TYPE" = "tag" ]; then
-            VERSION="${REF_NAME#v}"
-          else
-            VERSION="${DISPATCH_VERSION#v}"
-          fi
           mkdir -p dist
           for TARGET in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             GOOS="${TARGET%/*}"
@@ -79,7 +244,8 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: build-binaries
+    needs: [plan, build-binaries]
+    if: needs.plan.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -93,6 +259,21 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', inputs.version) }}
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: dist/*
+
+  publish-docker:
+    name: Publish multi-arch Docker image
+    needs: [plan, build-binaries]
+    if: needs.plan.outputs.should_release == 'true'
+    uses: ./.github/workflows/docker.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write

@@ -8,7 +8,7 @@
 
 Safeguard your GitHub, Gitea, and Forgejo code assets with a standard local bare-Git canonical store and 11 off-site storage targets.
 
-![Version](https://img.shields.io/badge/version-v0.4.0-10b981?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/Mankvis/octobackup?style=flat-square&color=10b981&label=version)](https://github.com/Mankvis/octobackup/releases/latest)
 ![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/WebUI-React%2019-0f172a?style=flat-square&logo=react&logoColor=38bdf8)
 ![Docker](https://img.shields.io/badge/Docker-GHCR%20Multi--Arch-2496ED?style=flat-square&logo=docker&logoColor=white)
@@ -242,13 +242,13 @@ git -C data/repos/github.com/OWNER/REPO.git push --tags NEW_REMOTE_URL
 Three workflows live under `.github/workflows/`:
 
 - **`ci.yml`**: Runs TypeScript + Vite build, `go vet`, `go test -race` (with and without `-tags webui`), and a Docker build check on every push and PR.
-- **`docker.yml`**: Builds and publishes multi-arch (`linux/amd64`, `linux/arm64`) images to GHCR (`ghcr.io/<owner>/octobackup`) with OCI labels, SBOM, and provenance attestations (`latest` on `main`; semver + `latest` on `v*.*.*` tags).
-- **`release.yml`**: Builds embedded-WebUI release tarballs (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`), generates `checksums.txt`, and publishes a GitHub Release on `v*.*.*` tags.
+- **`release.yml` (Automated Release)**: On push to `main`, automatically computes the next SemVer version from commits since the last `v*.*.*` tag (`feat:` bumps minor; `fix:`/`perf:`/`refactor:` bumps patch; `docs:`/`ci:`/`chore:`/`test:`/`style:`-only pushes skip release). After tests pass, it builds multi-platform embedded-WebUI tarballs (`linux`/`darwin` × `amd64`/`arm64`) + `checksums.txt`, creates the Git tag & GitHub Release with auto-generated notes, and triggers `docker.yml` to publish multi-arch GHCR images (`latest` + version tags).
+- **`docker.yml`**: Reusable multi-arch (`linux/amd64`, `linux/arm64`) GHCR publish workflow invoked by `release.yml` (or manually via `workflow_dispatch`) with OCI labels, SBOM, and provenance attestations.
 
-Cut a release by pushing a semver tag:
+To cut a specific version manually (e.g. `v1.0.0`), push a tag or trigger **Release** via **Run workflow**:
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 </details>

@@ -8,7 +8,7 @@
 
 守护你的 GitHub、Gitea、Forgejo 代码资产，支持本地标准 Git 裸仓库母本与 11 种异地存储目标。
 
-![Version](https://img.shields.io/badge/version-v0.4.0-10b981?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/Mankvis/octobackup?style=flat-square&color=10b981&label=version)](https://github.com/Mankvis/octobackup/releases/latest)
 ![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white)
 ![React](https://img.shields.io/badge/WebUI-React%2019-0f172a?style=flat-square&logo=react&logoColor=38bdf8)
 ![Docker](https://img.shields.io/badge/Docker-GHCR%20Multi--Arch-2496ED?style=flat-square&logo=docker&logoColor=white)
@@ -242,13 +242,13 @@ git -C data/repos/github.com/OWNER/REPO.git push --tags NEW_REMOTE_URL
 仓库内置 3 条流水线（位于 `.github/workflows/`）：
 
 - **`ci.yml`**：每次 Push / PR 自动检查前端 TypeScript + Vite 构建、Go `vet`、竞态测试（含 `-tags webui`）与 Docker 干跑。
-- **`docker.yml`**：推送至 `main` 自动构建发布 `linux/amd64` + `linux/arm64` 多架构 `latest` 镜像至 GHCR；推送 `v*.*.*` 标签同时发布语义化版本标签，并附带 OCI 标签、SBOM 与构建溯源证明。
-- **`release.yml`**：推送 `v*.*.*` 标签自动构建 Linux / macOS（`amd64` & `arm64`）内置 WebUI 二进制、生成 `checksums.txt` 并发布 GitHub Release。
+- **`release.yml`（全自动发版）**：推送至 `main` 后自动根据距离上一个 `v*.*.*` 标签的提交计算语义化版本号（`feat:` 升次版本，`fix:`/`perf:`/`refactor:` 升修订号，纯 `docs:`/`ci:`/`chore:`/`test:`/`style:` 自动跳过），在测试通过后自动创建 Git Tag 与 GitHub Release（含自动生成的 Release Notes、Linux/macOS 多平台二进制与 `checksums.txt`），并同步调用 `docker.yml` 发布 `linux/amd64` + `linux/arm64` 多架构 GHCR 镜像（`latest` 与版本号标签）。
+- **`docker.yml`**：由 `release.yml` 自动联动调用（也支持在 Actions 页面手动触发），构建多架构镜像并附带 OCI 标签、SBOM 与构建溯源证明。
 
-发布新版本：
+如需手动指定版本号（例如发布 `v1.0.0`），仍可推送标签或在 GitHub Actions → **Release** 中点击 **Run workflow** 填写版本号：
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
 > 首次在 GitHub 仓库启用 GHCR 发布时，请确认仓库 **Settings → Actions → General → Workflow permissions** 已开启写权限，推送后在 Package Settings 按需将镜像设为 Public。
